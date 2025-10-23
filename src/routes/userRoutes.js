@@ -14,7 +14,9 @@ const {
   resetPassword,
   verifyEmail,
   updateProfile,
-  changePassword
+  changePassword,
+  checkEmail,
+  getUserByEmail
 } = require('../controllers/userController');
 
 // Validaciones comunes
@@ -46,6 +48,19 @@ const passwordValidation = body('password')
  *   name: Users
  *   description: Gestión de usuarios
  */
+
+// Ruta pública para verificar disponibilidad de correo
+router.post(
+  '/users/check-email',
+  [
+    body('email')
+      .isEmail()
+      .withMessage('Correo electrónico inválido')
+      .normalizeEmail()
+  ],
+  validate,
+  checkEmail
+);
 
 // Rutas públicas de autenticación
 router.post(
@@ -189,6 +204,18 @@ router.delete(
   [userIdParam],
   validate,
   deleteUser
+);
+
+router.post(
+  '/users/get-user-by-email',
+  [
+    body('email')
+      .isEmail()
+      .withMessage('Correo electrónico inválido')
+      .normalizeEmail()
+  ],
+  validate,
+  getUserByEmail
 );
 
 module.exports = router;

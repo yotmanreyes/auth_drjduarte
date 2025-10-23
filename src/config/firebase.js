@@ -1,5 +1,5 @@
 process.env.GRPC_SSL_CIPHER_SUITES = 'HIGH+ECDSA';
-process.env.GRPC_VERBOSITY = 'ERROR';
+process.env.GRPC_VERBOSITY = 'DEBUG';
 process.env.GRPC_TRACE = 'none';
 
 const admin = require('firebase-admin');
@@ -51,7 +51,7 @@ const testDbConnection = async () => {
 };
 
 // Run the connection test when this module is loaded
-if (process.env.NODE_ENV !== 'test') {
+if (process.env.NODE_ENV === 'development') {
   testDbConnection().catch(console.error);
 }
 

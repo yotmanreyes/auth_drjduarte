@@ -5,7 +5,6 @@ const logger = require('../utils/logger');
 const crypto = require('crypto');
 const { validationResult } = require('express-validator');
 
-// Helper function to generate email verification token
 const generateToken = () => {
   return crypto.randomBytes(32).toString('hex');
 };
@@ -41,21 +40,20 @@ const createUser = async (req, res) => {
       email, 
       password, 
       displayName, 
-      role = 'patient', 
+      role = 'paciente', 
       personalInfo = {},
       professionalInfo = {},
       preferences = {}
     } = req.body;
     
-    // Validar rol
-    if (!['admin', 'doctor', 'patient'].includes(role)) {
+
+    if (!['admin', 'doctor', 'paciente'].includes(role)) {
       return res.status(400).json({ 
         error: 'Rol inválido',
         details: 'El rol debe ser admin, doctor o patient'
       });
     }
     
-    // Crear usuario en Firebase Auth
     const userRecord = await auth.createUser({
       email,
       password,
@@ -65,12 +63,10 @@ const createUser = async (req, res) => {
       emailVerified: false,
       disabled: false
     });
-    
-    // Generar tokens de verificación
+
     const emailVerificationToken = generateToken();
     const emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
     
-    // Preparar datos para Firestore (sin datos personales)
     const userData = {
       email,
       role,
@@ -80,7 +76,7 @@ const createUser = async (req, res) => {
       emailVerificationExpires,
       lastLogin: null,
       preferences: {
-        language: 'es', // Por defecto español
+        language: 'es',
         theme: 'light',
         notifications: {
           email: true,
@@ -101,16 +97,14 @@ const createUser = async (req, res) => {
       };
     }
     
-    // Crear perfil en Firestore
     const savedUser = await UserModel.createOrUpdateUser(userRecord.uid, userData);
     
-    // Establecer claims personalizados
     await auth.setCustomUserClaims(userRecord.uid, { 
       role,
       emailVerified: false
     });
     
-    // Enviar correo de verificación
+    
     try {
       await emailService.sendVerificationEmail(
         userRecord.email, 
@@ -119,10 +113,8 @@ const createUser = async (req, res) => {
       );
     } catch (emailError) {
       logger.error('Error enviando correo de verificación:', emailError);
-      // No fallar la operación si falla el envío de correo
     }
     
-    // Send welcome email and verification email
     try {
       await emailService.sendWelcomeEmail({
         email: userRecord.email,
@@ -135,11 +127,7 @@ const createUser = async (req, res) => {
       }, emailVerificationToken);
     } catch (emailError) {
       console.error('Error sending welcome/verification email:', emailError);
-      // Don't fail the request if email sending fails
     }
-    
-    // Opcional: Guardar en Firestore si es necesario
-    // await db.collection('users').doc(userRecord.uid).set(userProfile);
     
     res.status(201).json({ 
       message: `${role} user created successfully`,
@@ -309,30 +297,85 @@ const getUserById = async (req, res) => {
   }
 };
 
+/**
+ * @openapi
+ * /api/users/{id}:
+ *   put:
+ *     summary: Actualiza un usuario
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: ID del usuario
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               displayName:
+ *                 type: string
+ *               additionalData:
+ *                 type: object
+ *                 additionalProperties: true
+ *               disabled:
+ *                 type: boolean
+ *     responses:
+ *       200:
+ *         description: Usuario actualizado
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 message:
+ *                   type: string
+ *                 id:
+ *                   type: string
+ */
 const updateUser = async (req, res) => {
   try {
     const { id } = req.params;
-    const { email, displayName, additionalData, disabled } = req.body;
-    
+    const { email, displayName, additionalData, disabled, ...authInfo } = req.body;
+
+    // Actualizar la información de autenticación en Firebase Auth
     await auth.updateUser(id, {
-      email,
-      displayName,
-      disabled: disabled !== undefined ? disabled : false
+      ...(email && { email }),          // Solo incluir email si está presente
+      ...(displayName && { displayName }), // Solo incluir displayName si está presente
+      ...authInfo,                      // Incluir cualquier otro campo de autenticación
+      disabled: disabled !== undefined ? disabled : false,
     });
     
-    const updateData = { 
-      email,
-      displayName,
-      updatedAt: db.FieldValue.serverTimestamp(),
-      ...additionalData
+    // Preparar datos para actualizar en Firestore usando UserModel
+    const updateData = {
+      ...(email && { email }),          // Solo incluir email si está presente
+      ...(displayName && { displayName }), // Solo incluir displayName si está presente
+      ...(additionalData || {}),        // Incluir additionalData si existe
+      status: 'active'                  // Asegurar que el estado se mantenga
     };
     
-    await db.collection('users').doc(id).update(updateData);
+    // Actualizar en Firestore usando el modelo
+    await UserModel.createOrUpdateUser(id, updateData);
     
-    res.json({ message: 'User updated successfully' });
+    res.json({ 
+      message: 'Usuario actualizado exitosamente',
+      id: id
+    });
   } catch (error) {
-    console.error('Error updating user:', error);
-    res.status(400).json({ error: error.message });
+    console.error('Error actualizando usuario:', error);
+    res.status(400).json({ 
+      error: 'Error al actualizar el usuario',
+      details: error.message 
+    });
   }
 };
 
@@ -351,15 +394,12 @@ const getCurrentUser = async (req, res) => {
   }
 };
 
-// Request password reset
 const requestPasswordReset = async (req, res) => {
   try {
     const { email } = req.body;
     
-    // Check if user exists
     const user = await auth.getUserByEmail(email).catch(() => null);
     if (!user) {
-      // For security, don't reveal if the email exists or not
       return res.status(200).json({ 
         message: 'If an account with that email exists, a password reset link has been sent' 
       });
@@ -668,6 +708,107 @@ const changePassword = async (req, res) => {
   }
 };
 
+/**
+ * @openapi
+ * /api/users/check-email:
+ *   post:
+ *     summary: Verifica si un correo electrónico ya está registrado
+ *     tags: [Users]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *     responses:
+ *       200:
+ *         description: Estado de disponibilidad del correo
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 available:
+ *                   type: boolean
+ *                   description: true si el correo está disponible, false si ya está registrado
+ */
+const checkEmail = async (req, res) => {
+  try {
+    const { email } = req.body;
+    await auth.getUserByEmail(email);
+    return res.json({ available: false });
+  } catch (error) {
+    if (error.code === 'auth/user-not-found') {
+      return res.json({ available: true });
+    }
+    logger.error('Error al verificar el correo electrónico:', error);
+    return res.status(500).json({
+      error: 'Error al verificar el correo electrónico',
+      details: error.message
+    });
+  }
+};
+
+/** 
+ * @openapi
+ * /api/users/get-user-by-email:
+ *   post:
+ *     summary: Obtiene un usuario por su correo electrónico
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *     responses:
+ *       200:
+ *         description: Usuario encontrado
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 user:
+ *                   type: object
+ *                   properties:
+ *                     id:
+ *                       type: string
+ *                     email:
+ *                       type: string
+ *                     displayName:
+ *                       type: string
+ *                     disabled:
+ *                       type: boolean
+ */
+const getUserByEmail = async (req, res) => {
+  try {
+    const { email } = req.body;
+    const user = await auth.getUserByEmail(email);
+    return res.json({ user });
+  } catch (error) {
+    logger.error('Error al obtener el usuario:', error);
+    return res.status(500).json({
+      error: 'Error al obtener el usuario',
+      details: error.message
+    });
+  }
+};
+
 module.exports = {
   createUser,
   getAllUsers,
@@ -679,5 +820,7 @@ module.exports = {
   resetPassword,
   verifyEmail,
   updateProfile,
-  changePassword
+  changePassword,
+  checkEmail,
+  getUserByEmail
 };
